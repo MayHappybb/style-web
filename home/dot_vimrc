@@ -1,0 +1,32 @@
+" Enables color coding for different programming languages
+syntax on
+
+" Enables mouse support for scrolling and clicking
+set mouse=a
+
+" Sets the width of a tab character to 4 spaces
+set tabstop=4
+
+" Switches to case-sensitive if your search query contains an uppercase letter
+set smartcase
+
+" Incremental search, match as you type
+set incsearch
+
+" Keeps search results highlighted after you finish searching
+set hlsearch
+
+" Use relative line numbers for easier movement
+set relativenumber
+
+" Highlight current line
+set cursorline
+
+" Show match index for search results
+set shortmess-=S
+
+" All matches: Navy background, White text
+hi Search ctermbg=4 guibg=#000080 ctermfg=15 guifg=#ffffff
+
+" Current match: Red background, Yellow text (highly visible)
+hi CurSearch ctermbg=1 guibg=#ff0000 ctermfg=11 guifg=#ffff00

@@ -1,0 +1,21 @@
+{{- $ageKey := joinPath .chezmoi.homeDir ".config/chezmoi/key.txt" -}}
+{{- $hasAgeKey := false -}}
+{{- if stat $ageKey -}}
+{{-   $hasAgeKey = true -}}
+{{- end -}}
+{{- $defaultProxy := "" -}}
+{{- if eq .chezmoi.os "darwin" -}}
+{{-   $defaultProxy = "http://127.0.0.1:10808" -}}
+{{- end -}}
+{{- $gitProxy := promptStringOnce . "gitProxy" "Git HTTP/HTTPS proxy (leave empty for none)" $defaultProxy -}}
+
+sourceDir = {{ .chezmoi.workingTree | quote }}
+encryption = "age"
+
+[age]
+    identity = {{ $ageKey | quote }}
+    recipient = "age19gzpkshnwra9je83wjx32hhe3lxufywvmzksz9nzv5eyrd9a99uq5dkv05"
+
+[data]
+    hasAgeKey = {{ $hasAgeKey }}
+    gitProxy = {{ $gitProxy | quote }}

@@ -1,0 +1,11 @@
+{{- if .gitProxy -}}
+[http]
+	proxy = {{ .gitProxy }}
+[https]
+	proxy = {{ .gitProxy }}
+{{ end -}}
+[user]
+	name = hb.meng
+	email = 13798892536@163.com
+[alias]
+	lag = log --pretty --oneline --graph --all

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>style-web</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main>
+    <header>
+      <h1 id="repo-name">style-web</h1>
+      <p>My dotfiles for macOS, Linux and WSL, managed with chezmoi.</p>
+      <nav>
+        <a id="repo-link" href="#">GitHub</a>
+        <a href="./llms.txt">llms.txt</a>
+        <a href="./manifest.json">manifest.json</a>
+      </nav>
+    </header>
+
+    <section>
+      <h2>Install</h2>
+      <div class="cmd">
+        <pre id="install-cmd"></pre>
+        <button type="button" data-copy="install-cmd">Copy</button>
+      </div>
+      <p class="note">Update later with <code>chezmoi update</code>. Secrets are encrypted with age and only decrypted on machines that have the key.</p>
+    </section>
+
+    <section>
+      <h2>Preview</h2>
+
+      <h3>agy</h3>
+      <div class="term" id="agy-preview"></div>
+
+      <h3>claude</h3>
+      <div class="term" id="claude-preview"></div>
+
+      <h3>codex</h3>
+      <div class="term" id="codex-preview"></div>
+
+      <h3>tmux <span class="opts" id="tmux-opts"></span></h3>
+      <div class="term tmux" id="tmux-stage">
+        <div class="pane active" data-cmd="zsh"><div class="pane-title"></div><pre>$ chezmoi status
+$ agy</pre></div>
+        <div class="pane-col">
+          <div class="pane" data-cmd="vim"><div class="pane-title"></div><pre>syntax on
+set mouse=a</pre></div>
+          <div class="pane" data-cmd="claude"><div class="pane-title"></div><pre>~/coding/style-web</pre></div>
+        </div>
+      </div>
+
+      <h3>vim</h3>
+      <div class="term" id="vim-preview"></div>
+    </section>
+
+    <section>
+      <h2>Files</h2>
+      <div id="files"></div>
+    </section>
+
+    <footer id="updated"></footer>
+  </main>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

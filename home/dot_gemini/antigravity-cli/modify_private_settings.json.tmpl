@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Merge portable Antigravity CLI settings into ~/.gemini/antigravity-cli/settings.json.
+
+Preserves machine-local trustedWorkspaces and any other machine-specific keys.
+"""
+
+import json
+import sys
+
+raw = sys.stdin.read().strip()
+try:
+    data = json.loads(raw) if raw else {}
+except json.JSONDecodeError:
+    data = {}
+
+if not isinstance(data, dict):
+    data = {}
+
+portable = {
+    "colorScheme": "tokyo night",
+    "model": "Gemini 4 Carbon (High)",
+    "statusLine": {
+        "type": "command",
+        "command": "~/.gemini/antigravity-cli/statusline.sh",
+    },
+}
+
+data.update(portable)
+print(json.dumps(data, indent=2, ensure_ascii=False))

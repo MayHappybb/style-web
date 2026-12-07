@@ -1,0 +1,381 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency static site builder for style-web.
+ * Reads live, non-secret config files from ../home/ and compiles:
+ *   - web/dist/index.html (with embedded config data)
+ *   - web/dist/styles.css & web/dist/app.js
+ *   - web/dist/raw/... (plain public config files for curl / agents)
+ *   - web/dist/manifest.json (machine-readable config catalog)
+ *   - web/dist/llms.txt (coding-agent friendly bootstrap guide)
+ *
+ * Security invariant: NEVER reads or exposes home/.secrets/* or any *.age file.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+const HOME_DIR = path.join(REPO_ROOT, "home");
+const SRC_DIR = path.join(__dirname, "src");
+const DIST_DIR = path.join(__dirname, "dist");
+const RAW_DIR = path.join(DIST_DIR, "raw");
+
+const GITHUB_USER = process.env.GITHUB_REPOSITORY_OWNER || "MayHappybb";
+const REPO_NAME = (process.env.GITHUB_REPOSITORY || `${GITHUB_USER}/style-web`).split("/")[1];
+const SITE_URL = `https://${GITHUB_USER.toLowerCase()}.github.io/${REPO_NAME}`;
+
+function readHome(relPath) {
+  if (relPath.includes(".secrets") || relPath.endsWith(".age")) {
+    throw new Error(`Refusing to read secret file: ${relPath}`);
+  }
+  return fs.readFileSync(path.join(HOME_DIR, relPath), "utf8");
+}
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function parseVimHighlights(vimrc) {
+  const getHex = (group, attr, fallback) => {
+    const line = vimrc
+      .split("\n")
+      .find((l) => new RegExp(`^\\s*hi(?:ghlight)?\\s+${group}\\b`).test(l));
+    if (!line) return fallback;
+    const m = line.match(new RegExp(`${attr}=(#[0-9a-fA-F]{6})`));
+    return m ? m[1] : fallback;
+  };
+  return {
+    relativenumber: /^\s*set\s+relativenumber\b/m.test(vimrc),
+    cursorline: /^\s*set\s+cursorline\b/m.test(vimrc),
+    tabstop: Number((vimrc.match(/^\s*set\s+tabstop=(\d+)/m) || [])[1] || 4),
+    searchBg: getHex("Search", "guibg", "#000080"),
+    searchFg: getHex("Search", "guifg", "#ffffff"),
+    curSearchBg: getHex("CurSearch", "guibg", "#ff0000"),
+    curSearchFg: getHex("CurSearch", "guifg", "#ffff00"),
+  };
+}
+
+function parseTmuxConfig(tmux) {
+  const xtermPalette = {
+    colour238: "#444444",
+    colour81: "#5fd7ff",
+    colour75: "#5fafff",
+    colour114: "#87d787",
+    colour180: "#d7af87",
+  };
+  const activeMatch = tmux.match(/^\s*set-option\s+-g\s+pane-active-border-style\s+"fg=([^"]+)"/m);
+  const inactiveMatch = tmux.match(/^\s*set-option\s+-g\s+pane-border-style\s+"fg=([^"]+)"/m);
+
+  const candidates = [];
+  for (const line of tmux.split("\n")) {
+    const m = line.match(/pane-active-border-style\s+"fg=(colour\d+)"(?:\s*#\s*(.*))?/);
+    if (m) {
+      const code = m[1];
+      candidates.push({
+        code,
+        label: (m[2] || code).trim(),
+        hex: xtermPalette[code] || "#5fd7ff",
+        active: !line.trim().startsWith("#"),
+      });
+    }
+  }
+
+  const activeCode = activeMatch ? activeMatch[1] : "colour81";
+  const inactiveCode = inactiveMatch ? inactiveMatch[1] : "colour238";
+  return {
+    activeCode,
+    activeHex: xtermPalette[activeCode] || "#5fd7ff",
+    inactiveCode,
+    inactiveHex: xtermPalette[inactiveCode] || "#444444",
+    candidates,
+  };
+}
+
+function parseCodexPortable(modifyScript) {
+  const getVal = (key, fallback) => {
+    const m = modifyScript.match(new RegExp(`"${key}":\\s*'([^']+)'`));
+    return m ? m[1].replace(/^"|"$/g, "") : fallback;
+  };
+  const statusMatch = modifyScript.match(/"status_line":\s*'(\[[^\]]+\])'/);
+  let statusLine = [];
+  if (statusMatch) {
+    try {
+      statusLine = JSON.parse(statusMatch[1]);
+    } catch {
+      statusLine = [];
+    }
+  }
+  const model = getVal("model", "gpt-6.2-astra");
+  const reasoning = getVal("model_reasoning_effort", "high");
+  const personality = getVal("personality", "pragmatic");
+  const networkAccess = getVal("network_access", "true") === "true";
+
+  const portableToml = [
+    `model = "${model}"`,
+    `model_reasoning_effort = "${reasoning}"`,
+    `personality = "${personality}"`,
+    ``,
+    `[tui]`,
+    `status_line = ${JSON.stringify(statusLine)}`,
+    ``,
+    `[sandbox_workspace_write]`,
+    `network_access = ${networkAccess}`,
+    ``,
+  ].join("\n");
+
+  return { model, reasoning, personality, networkAccess, statusLine, portableToml };
+}
+
+function parseClaudePortable() {
+  const portableJson = {
+    env: {
+      ANTHROPIC_AUTH_TOKEN: "<age-encrypted in home/.secrets/claude.json.age>",
+      ANTHROPIC_BASE_URL: "<age-encrypted in home/.secrets/claude.json.age>",
+      ANTHROPIC_MODEL: "<age-encrypted in home/.secrets/claude.json.age>",
+    },
+    enabledPlugins: {
+      "obsidian@obsidian-skills": true,
+      "skill-creator@claude-plugins-official": true,
+    },
+    extraKnownMarketplaces: {
+      "obsidian-skills": {
+        source: {
+          source: "github",
+          repo: "kepano/obsidian-skills",
+        },
+      },
+    },
+    skipWebFetchPreflight: true,
+    skipDangerousModePermissionPrompt: true,
+    statusLine: {
+      type: "command",
+      command: "$HOME/.claude/statusline-command.sh",
+    },
+  };
+  return JSON.stringify(portableJson, null, 2) + "\n";
+}
+
+function parseAgyPortable(modifyScript) {
+  const scheme = (modifyScript.match(/"colorScheme":\s*"([^"]+)"/) || [])[1] || "tokyo night";
+  const model = (modifyScript.match(/"model":\s*"([^"]+)"/) || [])[1] || "Gemini 4 Carbon (High)";
+  const portableJson = {
+    colorScheme: scheme,
+    model,
+    statusLine: {
+      type: "command",
+      command: "~/.gemini/antigravity-cli/statusline.sh",
+    },
+  };
+  return {
+    colorScheme: scheme,
+    model,
+    portableJson: JSON.stringify(portableJson, null, 2) + "\n",
+  };
+}
+
+function main() {
+  fs.rmSync(DIST_DIR, { recursive: true, force: true });
+  ensureDir(DIST_DIR);
+  ensureDir(RAW_DIR);
+
+  const vimrc = readHome("dot_vimrc");
+  const tmuxConf = readHome("dot_tmux.conf");
+  const gitconfigTmpl = readHome("dot_gitconfig.tmpl");
+  const claudeMd = readHome("dot_claude/CLAUDE.md");
+  const claudeStatusline = readHome("dot_claude/executable_statusline-command.sh");
+  const codexModify = readHome("dot_codex/modify_private_config.toml.tmpl");
+  const agyStatusline = readHome("dot_gemini/antigravity-cli/executable_statusline.sh");
+  const agyModify = readHome("dot_gemini/antigravity-cli/modify_private_settings.json.tmpl");
+  const agyKeybindings = readHome("dot_gemini/antigravity-cli/private_keybindings.json");
+
+  const vimMeta = parseVimHighlights(vimrc);
+  const tmuxMeta = parseTmuxConfig(tmuxConf);
+  const codexMeta = parseCodexPortable(codexModify);
+  const claudeSettingsPublic = parseClaudePortable();
+  const agyMeta = parseAgyPortable(agyModify);
+
+  const rawFiles = [
+    {
+      id: "vimrc",
+      tool: "vim",
+      title: "Vim Configuration",
+      targetPath: "~/.vimrc",
+      rawPath: "raw/vim/vimrc",
+      language: "vim",
+      syncMode: "exact",
+      content: vimrc,
+    },
+    {
+      id: "tmux",
+      tool: "tmux",
+      title: "tmux Configuration",
+      targetPath: "~/.tmux.conf",
+      rawPath: "raw/tmux/tmux.conf",
+      language: "bash",
+      syncMode: "exact",
+      content: tmuxConf,
+    },
+    {
+      id: "gitconfig",
+      tool: "git",
+      title: "Git Configuration (Template)",
+      targetPath: "~/.gitconfig",
+      rawPath: "raw/git/gitconfig.tmpl",
+      language: "ini",
+      syncMode: "template",
+      content: gitconfigTmpl,
+    },
+    {
+      id: "claude-statusline",
+      tool: "claude",
+      title: "Claude Code Statusline Script",
+      targetPath: "~/.claude/statusline-command.sh",
+      rawPath: "raw/claude/statusline-command.sh",
+      language: "bash",
+      syncMode: "exact (executable)",
+      content: claudeStatusline,
+    },
+    {
+      id: "claude-settings",
+      tool: "claude",
+      title: "Claude Code Settings (Sanitized Public View)",
+      targetPath: "~/.claude/settings.json",
+      rawPath: "raw/claude/settings.public.json",
+      language: "json",
+      syncMode: "merge + age-encrypted env",
+      content: claudeSettingsPublic,
+    },
+    {
+      id: "claude-md",
+      tool: "claude",
+      title: "Claude Global Instructions",
+      targetPath: "~/.claude/CLAUDE.md",
+      rawPath: "raw/claude/CLAUDE.md",
+      language: "markdown",
+      syncMode: "exact",
+      content: claudeMd,
+    },
+    {
+      id: "codex-config",
+      tool: "codex",
+      title: "Codex CLI Portable Config",
+      targetPath: "~/.codex/config.toml",
+      rawPath: "raw/codex/config.portable.toml",
+      language: "toml",
+      syncMode: "surgical merge (preserves local projects/mcp)",
+      content: codexMeta.portableToml,
+    },
+    {
+      id: "agy-statusline",
+      tool: "agy",
+      title: "Antigravity CLI Statusline Script",
+      targetPath: "~/.gemini/antigravity-cli/statusline.sh",
+      rawPath: "raw/agy/statusline.sh",
+      language: "python",
+      syncMode: "exact (executable)",
+      content: agyStatusline,
+    },
+    {
+      id: "agy-settings",
+      tool: "agy",
+      title: "Antigravity CLI Settings",
+      targetPath: "~/.gemini/antigravity-cli/settings.json",
+      rawPath: "raw/agy/settings.portable.json",
+      language: "json",
+      syncMode: "merge (preserves trustedWorkspaces)",
+      content: agyMeta.portableJson,
+    },
+    {
+      id: "agy-keybindings",
+      tool: "agy",
+      title: "Antigravity CLI Keybindings",
+      targetPath: "~/.gemini/antigravity-cli/keybindings.json",
+      rawPath: "raw/agy/keybindings.json",
+      language: "json",
+      syncMode: "exact",
+      content: agyKeybindings,
+    },
+  ];
+
+  // Emit raw files
+  for (const item of rawFiles) {
+    const outPath = path.join(DIST_DIR, item.rawPath);
+    ensureDir(path.dirname(outPath));
+    fs.writeFileSync(outPath, item.content, "utf8");
+  }
+
+  // Emit manifest.json
+  const manifest = {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    repo: `${GITHUB_USER}/${REPO_NAME}`,
+    siteUrl: SITE_URL,
+    chezmoiBootstrap: `sh -c "$(curl -fsLS get.chezmoi.io)" -- init --apply ${GITHUB_USER}/${REPO_NAME}`,
+    secretsNotice:
+      "3rd-party API credentials (Claude env) are encrypted with age inside home/.secrets/claude.json.age and are never exposed in this static site.",
+    files: rawFiles.map(({ content, ...meta }) => ({
+      ...meta,
+      rawUrl: `${SITE_URL}/${meta.rawPath}`,
+      bytes: Buffer.byteLength(content, "utf8"),
+    })),
+  };
+  fs.writeFileSync(path.join(DIST_DIR, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+  // Emit llms.txt for coding agents
+  const llmsTxt = [
+    `# ${REPO_NAME} — Dotfiles & Coding Agent Style Catalog`,
+    ``,
+    `> Cross-platform dotfiles for macOS, Ubuntu VPS, and Windows WSL.`,
+    `> Primary sync method: chezmoi + age encryption.`,
+    ``,
+    `## Recommended Full Sync (chezmoi)`,
+    `\`\`\``,
+    manifest.chezmoiBootstrap,
+    `\`\`\``,
+    `To also decrypt private Claude API credentials, copy your age identity file to ~/.config/chezmoi/key.txt (chmod 600) before running \`chezmoi init --apply\`.`,
+    ``,
+    `## Public Raw Config Files (for selective apply by a coding agent)`,
+    ...manifest.files.map(
+      (f) => `- **${f.title}** -> \`${f.targetPath}\` (${f.syncMode}): ${f.rawUrl}`
+    ),
+    ``,
+    `## Machine-Readable Index`,
+    `- Manifest JSON: ${SITE_URL}/manifest.json`,
+    ``,
+  ].join("\n");
+  fs.writeFileSync(path.join(DIST_DIR, "llms.txt"), llmsTxt, "utf8");
+
+  // Build app bundle data
+  const siteData = {
+    githubUser: GITHUB_USER,
+    repoName: REPO_NAME,
+    siteUrl: SITE_URL,
+    generatedAt: manifest.generatedAt,
+    vim: vimMeta,
+    tmux: tmuxMeta,
+    codex: { model: codexMeta.model, reasoning: codexMeta.reasoning, statusLine: codexMeta.statusLine },
+    agy: { colorScheme: agyMeta.colorScheme, model: agyMeta.model },
+    files: rawFiles,
+  };
+
+  // Copy static assets and emit data.js directly (with cache-busting query params)
+  const bust = Date.now().toString(36);
+  const dataJs = `window.__STYLE_WEB_DATA__ = ${JSON.stringify(siteData)};\n`;
+  const indexHtml = fs
+    .readFileSync(path.join(SRC_DIR, "index.html"), "utf8")
+    .replace("./styles.css", `./styles.css?v=${bust}`)
+    .replace("./data.js", `./data.js?v=${bust}`)
+    .replace("./app.js", `./app.js?v=${bust}`);
+
+  fs.writeFileSync(path.join(DIST_DIR, "data.js"), dataJs, "utf8");
+  fs.writeFileSync(path.join(DIST_DIR, "index.html"), indexHtml, "utf8");
+  fs.copyFileSync(path.join(SRC_DIR, "styles.css"), path.join(DIST_DIR, "styles.css"));
+  fs.copyFileSync(path.join(SRC_DIR, "app.js"), path.join(DIST_DIR, "app.js"));
+  fs.writeFileSync(path.join(DIST_DIR, ".nojekyll"), "", "utf8");
+
+  console.log(`Built style-web -> ${DIST_DIR} (${rawFiles.length} public config files exported)`);
+}
+
+main();

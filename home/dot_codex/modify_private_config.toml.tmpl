@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Surgically merge portable Codex CLI settings into ~/.codex/config.toml.
+
+Preserves machine-local sections ([projects.*], [desktop], [mcp_servers.*], [plugins.*], etc.).
+"""
+
+import re
+import sys
+
+# Portable Codex settings synced across macOS, Ubuntu VPS, and WSL
+TOP_LEVEL_UPDATES = {
+    "model": '"gpt-6.2-astra"',
+    "model_reasoning_effort": '"high"',
+    "personality": '"pragmatic"',
+}
+
+SECTION_UPDATES = {
+    "tui": {
+        "status_line": '["model-with-reasoning", "current-dir", "context-usage", "five-hour-limit", "weekly-limit", "context-window-size", "used-tokens"]',
+    },
+    "sandbox_workspace_write": {
+        "network_access": "true",
+    },
+}
+
+HEADER_RE = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
+KEY_RE = re.compile(r"^(\s*)([A-Za-z0-9_-]+)(\s*=\s*)(.*)$")
+
+raw = sys.stdin.read()
+lines = raw.splitlines()
+
+# Split into blocks: (section_name_or_None, list_of_lines)
+blocks: list[tuple[str | None, list[str]]] = []
+current_section: str | None = None
+current_lines: list[str] = []
+
+for line in lines:
+    m = HEADER_RE.match(line)
+    if m:
+        blocks.append((current_section, current_lines))
+        current_section = m.group(1).strip()
+        current_lines = [line]
+    else:
+        current_lines.append(line)
+blocks.append((current_section, current_lines))
+
+
+def update_block(block_lines: list[str], updates: dict[str, str], is_section: bool) -> list[str]:
+    remaining = dict(updates)
+    out: list[str] = []
+    start_idx = 1 if is_section and block_lines else 0
+    if start_idx:
+        out.append(block_lines[0])
+
+    for line in block_lines[start_idx:]:
+        m = KEY_RE.match(line)
+        if m and m.group(2) in remaining:
+            key = m.group(2)
+            out.append(f"{m.group(1)}{key} = {remaining.pop(key)}")
+        else:
+            out.append(line)
+
+    if remaining:
+        # Insert missing keys before trailing blank lines of this block
+        trailing_blanks = 0
+        while out and out[-1].strip() == "":
+            out.pop()
+            trailing_blanks += 1
+        for key, val in remaining.items():
+            out.append(f"{key} = {val}")
+        out.extend([""] * trailing_blanks)
+
+    return out
+
+
+seen_sections: set[str] = set()
+new_blocks: list[tuple[str | None, list[str]]] = []
+
+for sec, blines in blocks:
+    if sec is None:
+        new_blocks.append((None, update_block(blines, TOP_LEVEL_UPDATES, is_section=False)))
+    elif sec in SECTION_UPDATES:
+        seen_sections.add(sec)
+        new_blocks.append((sec, update_block(blines, SECTION_UPDATES[sec], is_section=True)))
+    else:
+        new_blocks.append((sec, blines))
+
+for sec, updates in SECTION_UPDATES.items():
+    if sec not in seen_sections:
+        sec_lines = [f"[{sec}]"] + [f"{k} = {v}" for k, v in updates.items()]
+        if new_blocks and new_blocks[-1][1] and new_blocks[-1][1][-1].strip() != "":
+            sec_lines = [""] + sec_lines
+        new_blocks.append((sec, sec_lines))
+
+result = "\n".join(line for _, blines in new_blocks for line in blines).rstrip("\n") + "\n"
+sys.stdout.write(result)

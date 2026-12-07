@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Merge portable Claude Code settings (+ age-decrypted API env) into ~/.claude/settings.json."""
+
+import base64
+import json
+import sys
+
+raw = sys.stdin.read().strip()
+try:
+    data = json.loads(raw) if raw else {}
+except json.JSONDecodeError:
+    data = {}
+
+if not isinstance(data, dict):
+    data = {}
+
+# Portable non-secret settings (also parsed by the static style-web showcase)
+portable = {
+    "enabledPlugins": {
+        "obsidian@obsidian-skills": True,
+        "skill-creator@claude-plugins-official": True,
+    },
+    "extraKnownMarketplaces": {
+        "obsidian-skills": {
+            "source": {
+                "source": "github",
+                "repo": "kepano/obsidian-skills",
+            }
+        }
+    },
+    "skipWebFetchPreflight": True,
+    "skipDangerousModePermissionPrompt": True,
+    "statusLine": {
+        "type": "command",
+        "command": "{{ .chezmoi.homeDir }}/.claude/statusline-command.sh",
+    },
+}
+
+{{- if .hasAgeKey }}
+# Decrypted 3rd-party API provider env from home/.secrets/claude.json.age
+secret_payload = json.loads(
+    base64.b64decode("{{ include ".secrets/claude.json.age" | decrypt | b64enc }}").decode("utf-8")
+)
+secret_env = secret_payload.get("env", {})
+if isinstance(secret_env, dict) and secret_env:
+    existing_env = data.get("env") if isinstance(data.get("env"), dict) else {}
+    merged_env = dict(existing_env)
+    merged_env.update(secret_env)
+    data["env"] = merged_env
+{{- end }}
+
+for key, value in portable.items():
+    if isinstance(value, dict) and isinstance(data.get(key), dict) and key in ("enabledPlugins", "extraKnownMarketplaces"):
+        merged = dict(data[key])
+        merged.update(value)
+        data[key] = merged
+    else:
+        data[key] = value
+
+print(json.dumps(data, indent=2, ensure_ascii=False))
