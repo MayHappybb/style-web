@@ -17,14 +17,14 @@
   const dot = c("dim", " · ");
   const cwd = c("blue", "~/coding/style-web");
 
-  // agy statusline (two lines, mirrors statusline.sh)
+  // agy statusline (rendered live from home/dot_gemini/antigravity-cli/executable_statusline.sh at build time)
   $("agy-preview").innerHTML =
-    `<div>${c("cyan", "◉")} ${c("cyan b", esc(data.agy.model))}${dot}${c("green", "auto")}${dot}${cwd}${dot}${c("magenta", "⎇ main" + c("yellow", "*"))}</div>` +
-    `<div>  ${c("dim", "ctx")} ${c("green", "━━━━")}${c("dim", "──────")} ${c("green b", "38.0%")} ${c("dim", "(380k/1.0M)")}` +
-    `   carbon ${c("dim", "5h")} ${c("green b", "84%")} ${c("dim", "/ wk")} ${c("green b", "91%")}</div>`;
+    data.agy.previewHtml ||
+    `<div>${c("cyan", "◉")} ${c("cyan b", esc(data.agy.model))}${dot}${c("green", "auto")}${dot}${cwd}${dot}${c("magenta", "⎇ main" + c("yellow", "*"))}</div>`;
 
-  // claude statusline
+  // claude statusline (rendered live from home/dot_claude/executable_statusline-command.sh at build time)
   $("claude-preview").innerHTML =
+    (data.claude && data.claude.previewHtml) ||
     `${cwd}${c("dim", " | ")}${c("cyan", "DeepSeek Flash")} ${c("magenta", "(max)")}${c("dim", " | ")}${c("green", "ctx: 72% rem")}`;
 
   // codex [tui].status_line
